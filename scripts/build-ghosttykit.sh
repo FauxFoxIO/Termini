@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Build GhosttyKit.xcframework from a local Ghostty checkout and install it
-# into Termini's vendored path.
+# into Termini's vendored path. The source must emit macOS, iOS (including
+# universal Simulator), and visionOS device/Simulator slices.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GHOSTTY_DIR="${GHOSTTY_DIR:-${REPO_ROOT}/vendor/ghostty}"
-GHOSTTY_REPO="${GHOSTTY_REPO:-https://github.com/ghostty-org/ghostty.git}"
-GHOSTTY_REF="${GHOSTTY_REF:-}"
+GHOSTTY_REPO="${GHOSTTY_REPO:-git@github.com:FauxFoxIO/ghostty.git}"
+GHOSTTY_REF="${GHOSTTY_REF:-d71bcd105abafd03a5da4cb389219e4ecae01b07}"
 GHOSTTY_OPTIMIZE="${GHOSTTY_OPTIMIZE:-ReleaseFast}"
-GHOSTTY_XCFRAMEWORK_TARGET="${GHOSTTY_XCFRAMEWORK_TARGET:-universal}"
-GHOSTTY_PATCH_DIR="${GHOSTTY_PATCH_DIR:-${REPO_ROOT}/patches/ghostty/0.1.6}"
+GHOSTTY_PATCH_DIR="${GHOSTTY_PATCH_DIR:-${REPO_ROOT}/patches/ghostty/0.1.6-zig016}"
+ZIG="${ZIG:-zig}"
 SHOULD_FETCH=0
 
 usage() {
@@ -22,7 +23,6 @@ Options:
   --ref REF            Git ref to check out before building.
   --fetch              Fetch origin before checking out REF.
   --optimize MODE      Zig optimize mode. Default: ${GHOSTTY_OPTIMIZE}
-  --xcframework-target TARGET  native (current Mac) or universal. Default: ${GHOSTTY_XCFRAMEWORK_TARGET}
   --patch-dir PATH     Patches for the pinned Ghostty source. Default: ${GHOSTTY_PATCH_DIR}
 
 Env:
@@ -30,8 +30,8 @@ Env:
   GHOSTTY_REPO
   GHOSTTY_REF
   GHOSTTY_OPTIMIZE
-  GHOSTTY_XCFRAMEWORK_TARGET
   GHOSTTY_PATCH_DIR
+  ZIG                 Zig 0.16 executable (default: ${ZIG})
 EOF
 }
 
@@ -117,10 +117,6 @@ while [[ $# -gt 0 ]]; do
       GHOSTTY_OPTIMIZE="$2"
       shift 2
       ;;
-    --xcframework-target)
-      GHOSTTY_XCFRAMEWORK_TARGET="$2"
-      shift 2
-      ;;
     --patch-dir)
       GHOSTTY_PATCH_DIR="$2"
       shift 2
@@ -137,13 +133,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-case "${GHOSTTY_XCFRAMEWORK_TARGET}" in
-  native|universal) ;;
-  *) echo "error: xcframework target must be native or universal" >&2; exit 1 ;;
-esac
-
 require_cmd git
-require_cmd zig
+if [[ "${ZIG}" == */* ]]; then
+  [[ -x "${ZIG}" ]] || { echo "error: Zig executable is not runnable: ${ZIG}" >&2; exit 1; }
+else
+  require_cmd "${ZIG}"
+fi
 
 ensure_checkout
 update_checkout
@@ -151,13 +146,13 @@ apply_patches
 
 (
   cd "${GHOSTTY_DIR}"
-  zig build \
+  "${ZIG}" build \
     -Dapp-runtime=none \
     -Demit-xcframework=true \
     -Demit-macos-app=false \
     -Demit-exe=false \
     -Doptimize="${GHOSTTY_OPTIMIZE}" \
-    -Dxcframework-target="${GHOSTTY_XCFRAMEWORK_TARGET}"
+    -Dxcframework-target=universal
 )
 
 "${REPO_ROOT}/scripts/install-ghosttykit.sh" "${GHOSTTY_DIR}/macos/GhosttyKit.xcframework"
