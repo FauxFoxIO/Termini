@@ -99,6 +99,7 @@ required_apis=(
   ghostty_surface_key
   ghostty_surface_text
   ghostty_surface_process_output
+  ghostty_surface_process_output_try
   ghostty_surface_request_snapshot
   ghostty_surface_mouse_button
   ghostty_surface_mouse_pos
