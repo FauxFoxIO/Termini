@@ -22,6 +22,7 @@ let localGhosttyKitAbsolutePath = packageRoot.appending(path: localGhosttyKitRel
 let requiredGhosttyKitDeclarations = [
     "ghostty_surface_snapshot_cb",
     "ghostty_surface_request_snapshot",
+    "ghostty_surface_process_output_try",
 ]
 let bundledGhosttyKitExists: Bool = {
     let frameworkURL = URL(fileURLWithPath: localGhosttyKitAbsolutePath)
@@ -49,8 +50,8 @@ let bundledGhosttyKitExists: Bool = {
 // local vendor is present (CI, downstream packages). SwiftPM caches manifest
 // evaluation, so after adding or removing a local framework run
 // `swift package purge-cache` or build once with `--manifest-cache none`.
-let releaseGhosttyKitURL = "https://github.com/FauxFoxIO/Termini/releases/download/ghosttykit-0.3.0-appstore-safe/GhosttyKit.xcframework.zip"
-let releaseGhosttyKitChecksum = "7bb1fe5f0030ebcdb5592ebc1b110001dff3f926306165e0dcaa87f4d1739c66"
+let releaseGhosttyKitURL = "https://github.com/FauxFoxIO/Termini/releases/download/ghosttykit-0.3.1-appstore-safe/GhosttyKit.xcframework.zip"
+let releaseGhosttyKitChecksum = "248d3c8c1ec30e4d8848dbfd4212a1b2cac1b88e9b35445468e85a841d6f851c"
 
 let ghosttyKitTarget: Target =
     if bundledGhosttyKitExists {
