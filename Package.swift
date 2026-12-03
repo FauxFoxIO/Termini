@@ -22,6 +22,7 @@ let localGhosttyKitAbsolutePath = packageRoot.appending(path: localGhosttyKitRel
 let requiredGhosttyKitDeclarations = [
     "ghostty_surface_snapshot_cb",
     "ghostty_surface_request_snapshot",
+    "ghostty_surface_process_output_try",
 ]
 let bundledGhosttyKitExists: Bool = {
     let frameworkURL = URL(fileURLWithPath: localGhosttyKitAbsolutePath)

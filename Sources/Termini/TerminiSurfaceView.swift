@@ -105,11 +105,29 @@ public final class SurfaceContainerView: NSView {
     private var surfaceCreationScheduled = false
     /// Set once the surface has been created and ticked. Until then, terminal
     /// output (theme escapes, early PTY bytes) is buffered rather than handed to
-    /// `ghostty_surface_process_output`, which blocks the main thread on an
-    /// un-ticked surface (the tick that drains it also runs on the main thread).
+    /// Ghostty: its IO mailbox drains only through the app tick, which runs on
+    /// the main thread.
     private var surfaceIOReady = false
     private var restoredInitialSnapshot = false
-    private var pendingOutput = Data()
+    /// Hands output to the surface through the non-blocking call and keeps what
+    /// a full IO mailbox refuses, in order, until a later tick makes room.
+    private lazy var outputPump = TerminiOutputPump(
+        isReady: { [weak self] in
+            guard let self else { return false }
+            return self.surface != nil && self.surfaceIOReady
+        },
+        send: { [weak self] raw in
+            guard let self, let surface = self.surface, let base = raw.baseAddress else { return false }
+            return ghostty_surface_process_output_try(
+                surface,
+                base.assumingMemoryBound(to: CChar.self),
+                UInt(raw.count)
+            )
+        },
+        tick: { [weak self] in self?.runtime.tick() },
+        didDeliver: { [weak self] in self?.outputDidReachSurface() },
+        log: { NSLog("[TerminiSurface] \($0)") }
+    )
     private var renderTimer: Timer?
     private var renderTimerMode: RenderTimerMode?
     private var renderBurstDeadline = Date.distantPast
@@ -593,29 +611,21 @@ public final class SurfaceContainerView: NSView {
     /// Mark the surface IO-ready and apply the initial appearance on a later
     /// main-actor turn.
     ///
-    /// Output handed to `ghostty_surface_process_output` before the ghostty app
-    /// has ticked the freshly-created surface blocks the main thread on the
-    /// surface's IO futex — and the `ghostty_app_tick` that would drain it also
-    /// runs on the main thread, so it deadlocks. Until then `processRemoteOutput`
-    /// buffers (`surfaceIOReady == false`). Here we hop to the next runloop turn,
-    /// tick the app so the surface comes up, flip the gate, apply the theme, and
-    /// flush anything that arrived in the meantime.
+    /// Output handed to the ghostty surface before the app has ticked the
+    /// freshly-created surface can fill its IO mailbox, and the
+    /// `ghostty_app_tick` that drains it runs on the main thread. Until then
+    /// `processRemoteOutput` buffers (`surfaceIOReady == false`). Here we hop to
+    /// the next runloop turn, tick the app so the surface comes up, flip the
+    /// gate, apply the theme, and flush anything that arrived in the meantime.
     private func scheduleInitialAppearance() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.surface != nil else { return }
             self.runtime.tick()
             self.surfaceIOReady = true
             self.applyTerminalAppearanceIfNeeded(force: !self.restoredInitialSnapshot)
-            self.flushPendingOutput()
+            self.outputPump.flush()
             self.restoreFocusIfNeeded()
         }
-    }
-
-    private func flushPendingOutput() {
-        guard surfaceIOReady, !pendingOutput.isEmpty else { return }
-        let buffered = pendingOutput
-        pendingOutput = Data()
-        processRemoteOutput(buffered)
     }
 
     private func setSurfaceFocus(_ focused: Bool) {
@@ -698,17 +708,14 @@ public final class SurfaceContainerView: NSView {
     }
 
     private func processRemoteOutput(_ data: Data) {
-        guard !data.isEmpty else { return }
-        // Buffer until the surface exists and has been ticked — feeding an
-        // un-ticked surface blocks the main thread (see scheduleInitialAppearance).
-        guard surfaceIOReady, let surface else {
-            pendingOutput.append(data)
-            return
-        }
-        data.withUnsafeBytes { buffer in
-            guard let ptr = buffer.bindMemory(to: CChar.self).baseAddress else { return }
-            ghostty_surface_process_output(surface, ptr, UInt(data.count))
-        }
+        // The pump buffers until the surface has been ticked (see
+        // scheduleInitialAppearance) and never waits on Ghostty's IO mailbox.
+        outputPump.enqueue(data)
+    }
+
+    /// Runs after output reached the surface, from the first delivery or a retry.
+    private func outputDidReachSurface() {
+        guard let surface else { return }
         // hidden surfaces absorb output without drawing (a
         // busy background session must not render invisibly); the reveal path
         // does one catch-up draw. Visible surfaces draw immediately for snappy
